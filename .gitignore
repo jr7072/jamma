@@ -2,3 +2,4 @@ implementation_plan.md
 __pycache__/
 *.pyc
 registry.json
+.env

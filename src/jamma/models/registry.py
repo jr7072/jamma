@@ -10,6 +10,10 @@ class ModelConfig:
     model_path: str
     volumes: Dict[str, Dict[str, str]]
     runtime_args: List[str]
+    details: Dict[str, Any]
+    size: int
+    digest: str
+    capabilities: List[str]
     metadata: Dict[str, Any]
 
 

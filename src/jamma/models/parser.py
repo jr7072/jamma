@@ -1,19 +1,42 @@
 import datetime
+import os
+import hashlib
 from typing import List, Dict, Tuple, Optional
 from .registry import ModelConfig
+from .inspector import ModelInspector
+from jamma.config import (
+    LLAMACPP_IMAGE,
+    DEFAULT_VOLUMES,
+    LLAMA_CPP_MODEL_DIR,
+    JAMMA_MODEL_DIR,
+)
 
 
 class ModelfileParser:
-    PARAMETER_MAP = {
-        "ctx_size": "-c",
-        "n_gpu_layers": "-ngl",
+    # Required flags and their recommended defaults
+    REQUIRED_DEFAULTS = {
+        "-c": "4096",
+        "-ngl": "99",
+        "--host": "0.0.0.0",
+        "--port": "8080",
     }
 
     @staticmethod
+    def calculate_digest(path: str) -> str:
+        """Calculates SHA256 digest of a file in chunks."""
+        sha256_hash = hashlib.sha256()
+        with open(path, "rb") as f:
+            for byte_block in iter(lambda: f.read(4096), b""):
+                sha256_hash.update(byte_block)
+        return sha256_hash.hexdigest()
+
+    @staticmethod
     def parse(content: str) -> Tuple[str, Dict[str, Dict[str, str]], str, List[str]]:
-        image = ""
-        volumes = {}
-        model_path = ""
+        # Use hardcoded defaults
+        image = LLAMACPP_IMAGE
+        volumes = DEFAULT_VOLUMES
+
+        model_filename = ""
         runtime_args = []
 
         lines = content.splitlines()
@@ -22,53 +45,53 @@ class ModelfileParser:
             if not line or line.startswith("#"):
                 continue
 
-            if line.startswith("FROM "):
-                image = line[5:].strip()
-            elif line.startswith("VOLUME "):
-                parts = line[7:].strip().split(":", 1)
-                if len(parts) == 2:
-                    host_path, container_path = parts
-                    volumes[host_path] = {"bind": container_path, "mode": "ro"}
-            elif line.startswith("MODEL "):
-                model_path = line[6:].strip()
-            elif line.startswith("PARAMETER "):
-                parts = line[10:].strip().split(maxsplit=1)
-                if len(parts) == 2:
-                    key, value = parts
-                    flag = ModelfileParser.PARAMETER_MAP.get(key)
-                    if flag:
-                        runtime_args.extend([flag, value])
+            if line.startswith("MODEL "):
+                model_filename = line[6:].strip()
             elif line.startswith("FLAG "):
-                flag = line[5:].strip()
+                flag_content = line[5:].strip()
+                parts = flag_content.split(maxsplit=1)
+                runtime_args.extend(parts)
+
+        if not model_filename:
+            raise ValueError("Modelfile must contain a 'MODEL' directive.")
+
+        container_model_path = f"{LLAMA_CPP_MODEL_DIR}/{model_filename}"
+
+        # Since I used JAMMA_MODEL_DIR in config, let's be explicit.
+        # Re-checking imports... yes, JAMMA_MODEL_DIR is imported.
+        host_model_path = f"{JAMMA_MODEL_DIR}/{model_filename}"
+
+        if not ModelInspector.validate_gguf(host_model_path):
+            raise ValueError(f"The file {host_model_path} is not a valid GGUF model.")
+
+        for flag, default_val in ModelfileParser.REQUIRED_DEFAULTS.items():
+            if flag not in runtime_args:
                 runtime_args.append(flag)
+                runtime_args.append(default_val)
 
-        # Validation: Ensure model_path is within one of the volumes
-        if model_path:
-            valid = False
-            for v_info in volumes.values():
-                if model_path.startswith(v_info["bind"]):
-                    valid = True
-                    break
-            if not valid:
-                raise ValueError(
-                    f"Model path '{model_path}' must reside within one of the defined volumes."
-                )
+        runtime_args.insert(0, "-m")
+        runtime_args.insert(1, container_model_path)
 
-        # Add -m flag for the model path
-        if model_path:
-            runtime_args.insert(0, "-m")
-            runtime_args.insert(1, model_path)
-
-        return image, volumes, model_path, runtime_args
+        return image, volumes, container_model_path, runtime_args
 
     @staticmethod
     def create_config(
-        image: str, volumes: Dict, model_path: str, runtime_args: List[str]
+        image: str,
+        volumes: Dict,
+        model_path: str,
+        runtime_args: List[str],
+        details: Dict,
+        size: int,
+        digest: str,
     ) -> ModelConfig:
         return ModelConfig(
             image=image,
             model_path=model_path,
             volumes=volumes,
             runtime_args=runtime_args,
+            details=details,
+            size=size,
+            digest=digest,
+            capabilities=["completion"],  # Default for MVP
             metadata={"created_at": datetime.datetime.utcnow().isoformat()},
         )

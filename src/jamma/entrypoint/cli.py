@@ -3,7 +3,7 @@ import requests
 import sys
 from typing import Optional
 
-API_URL = "http://localhost:8000"
+API_URL = "http://localhost:9001"
 
 
 def create_model(modelfile_path: str, name: Optional[str]):
