@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from .registry import ModelRegistry
-from .parser import ModelfileParser
+from jamma.models.registry import ModelRegistry
+from jamma.models.parser import ModelfileParser
 
 app = FastAPI(title="Jamma API")
 registry = ModelRegistry()

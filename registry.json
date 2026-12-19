@@ -1,26 +1,20 @@
 {
   "models": {
-    "llama3:custom": {
-      "image": "llama-cpp-server:latest",
-      "model_path": "/models/llama-3-8b.gguf",
+    "test:v1": {
+      "image": "llama-cpp:latest",
+      "model_path": "/models/test.gguf",
       "volumes": {
-        "/Users/juanrosales/models": {
+        "/tmp": {
           "bind": "/models",
           "mode": "ro"
         }
       },
       "runtime_args": [
         "-m",
-        "/models/llama-3-8b.gguf",
-        "-c",
-        "4096",
-        "-ngl",
-        "32",
-        "--mlock",
-        "--smoothing-factor 0.5"
+        "/models/test.gguf"
       ],
       "metadata": {
-        "created_at": "2026-12-15T06:27:19.878029"
+        "created_at": "2026-12-19T04:37:31.182349"
       }
     }
   }

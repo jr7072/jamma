@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jamma = "jamma.cli:main"
+jamma = "jamma.entrypoint.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
@@ -41,8 +41,11 @@ indent-style = "space"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-mock>=3.17.0",
+    "requests-mock>=1.12.1",
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
