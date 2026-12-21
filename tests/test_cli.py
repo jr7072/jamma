@@ -1,75 +1,67 @@
 import pytest
-import requests
-import requests_mock
+
 from jamma.entrypoint import cli
 from jamma.entrypoint.cli import create_model
+from jamma.models.registry import ModelRegistry
 
 
-def test_cli_create_success(mocker, tmp_path, capsys):
-    # Setup real file
-    modelfile = tmp_path / "my.modelfile"
+@pytest.fixture
+def registry_path(tmp_path, monkeypatch):
+    # The CLI writes the registry file directly; point it at a fresh one
+    path = tmp_path / "registry.json"
+    monkeypatch.setattr(cli, "JAMMA_REGISTRY_PATH", str(path))
+    return path
+
+
+def test_cli_create_success(model_dir, registry_path, capsys):
+    modelfile = model_dir / "my.modelfile"
     content = "MODEL test.gguf\nFLAG --mlock"
     modelfile.write_text(content)
 
-    # Mock API
-    with requests_mock.Mocker() as m:
-        m.post(
-            f"{cli.API_URL}/api/create",
-            json={"status": "success", "model": "my-model:v1"},
-            status_code=200,
-        )
+    create_model(str(modelfile), "my-model:v1")
 
-        create_model(str(modelfile), "my-model:v1")
+    out, _ = capsys.readouterr()
+    assert "Successfully created model: my-model:v1" in out
 
-        # Assert payload
-        assert m.request_history[0].json() == {
-            "name": "my-model:v1",
-            "content": content,
-        }
-
-        # Assert output
-        out, _ = capsys.readouterr()
-        assert "Successfully created model: my-model:v1" in out
+    # the entry landed in the registry file, with the real gguf metadata
+    reg = ModelRegistry(str(registry_path))
+    config = reg.get_model("my-model:v1")
+    assert config is not None
+    assert config.model_path == "/models/test.gguf"
+    assert config.digest
+    assert "--mlock" in config.runtime_args
 
 
-def test_cli_create_default_name(mocker, tmp_path, capsys):
+def test_cli_create_default_name(model_dir, registry_path, capsys):
     # Case 1: filename as name
-    modelfile_1 = tmp_path / "llama3.modelfile"
+    modelfile_1 = model_dir / "llama3.modelfile"
     modelfile_1.write_text("MODEL test.gguf")
 
     # Case 2: Modelfile as default
-    modelfile_2 = tmp_path / "Modelfile"
+    modelfile_2 = model_dir / "Modelfile"
     modelfile_2.write_text("MODEL test.gguf")
 
-    with requests_mock.Mocker() as m:
-        m.post(f"{cli.API_URL}/api/create", json={"status": "success"}, status_code=200)
+    create_model(str(modelfile_1), None)
+    create_model(str(modelfile_2), None)
 
-        # Test case 1
-        create_model(str(modelfile_1), None)
-        assert m.request_history[-1].json()["name"] == "llama3"
-
-        # Test case 2
-        create_model(str(modelfile_2), None)
-        assert m.request_history[-1].json()["name"] == "default"
+    reg = ModelRegistry(str(registry_path))
+    assert set(reg.list_models()) == {"llama3", "default"}
 
 
-def test_cli_create_api_error(mocker, tmp_path, capsys):
-    modelfile = tmp_path / "err.modelfile"
-    modelfile.write_text("MODEL test.gguf")
+def test_cli_create_invalid_gguf(model_dir, registry_path, capsys):
+    (model_dir / "not_a_gguf.txt").write_text("I am just a text file")
+    modelfile = model_dir / "err.modelfile"
+    modelfile.write_text("MODEL not_a_gguf.txt")
 
-    with requests_mock.Mocker() as m:
-        m.post(
-            f"{cli.API_URL}/api/create",
-            json={"detail": "Invalid Modelfile syntax"},
-            status_code=400,
-        )
+    with pytest.raises(SystemExit) as e:
+        create_model(str(modelfile), "test:v1")
+    assert e.value.code == 1
 
-        with pytest.raises(SystemExit) as e:
-            create_model(str(modelfile), "test:v1")
-        assert e.value.code == 1
-
-        out, _ = capsys.readouterr()
-        assert "Error creating model: Invalid Modelfile syntax" in out
+    out, _ = capsys.readouterr()
+    assert "Error creating model:" in out
+    assert "not a valid GGUF model" in out
+    # nothing was registered
+    assert ModelRegistry(str(registry_path)).models == {}
 
 
 def test_cli_create_file_not_found(capsys):
@@ -79,21 +71,6 @@ def test_cli_create_file_not_found(capsys):
 
     out, _ = capsys.readouterr()
     assert "Error: File nonexistent.modelfile not found." in out
-
-
-def test_cli_create_connection_error(mocker, tmp_path, capsys):
-    modelfile = tmp_path / "conn.modelfile"
-    modelfile.write_text("MODEL test.gguf")
-
-    with requests_mock.Mocker() as m:
-        m.post(f"{cli.API_URL}/api/create", exc=requests.exceptions.ConnectionError)
-
-        with pytest.raises(SystemExit) as e:
-            create_model(str(modelfile), "test:v1")
-        assert e.value.code == 1
-
-        out, _ = capsys.readouterr()
-        assert "Error: Could not connect to Jamma API" in out
 
 
 def test_cli_main_wiring(mocker, capsys):

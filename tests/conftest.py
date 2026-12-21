@@ -1,8 +1,6 @@
-import os
-import pytest
-import numpy as np
 import gguf
-from pathlib import Path
+import numpy as np
+import pytest
 
 
 @pytest.fixture
@@ -36,8 +34,9 @@ def model_dir(tmp_path, make_gguf, monkeypatch):
     gguf_path = m_dir / "test.gguf"
     make_gguf(str(gguf_path))
 
-    # Patch the JAMMA_MODEL_DIR in both parser and api
+    # Patch the JAMMA_MODEL_DIR in both the parser and the registration
+    # pipeline (the /api/create route and the CLI both go through it)
     monkeypatch.setattr("jamma.models.parser.JAMMA_MODEL_DIR", str(m_dir))
-    monkeypatch.setattr("jamma.api.main.JAMMA_MODEL_DIR", str(m_dir))
+    monkeypatch.setattr("jamma.models.registration.JAMMA_MODEL_DIR", str(m_dir))
 
     return m_dir

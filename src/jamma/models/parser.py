@@ -1,15 +1,16 @@
 import datetime
-import os
 import hashlib
-from typing import List, Dict, Tuple, Optional
-from .registry import ModelConfig
-from .inspector import ModelInspector
+from typing import Dict, List, Tuple
+
 from jamma.config import (
-    LLAMACPP_IMAGE,
     DEFAULT_VOLUMES,
-    LLAMA_CPP_MODEL_DIR,
     JAMMA_MODEL_DIR,
+    LLAMA_CPP_MODEL_DIR,
+    LLAMACPP_IMAGE,
 )
+
+from .inspector import ModelInspector
+from .registry import ModelConfig
 
 
 class ModelfileParser:
@@ -40,6 +41,7 @@ class ModelfileParser:
         runtime_args = []
 
         lines = content.splitlines()
+        from_count = 0
         for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
@@ -51,9 +53,14 @@ class ModelfileParser:
                 flag_content = line[5:].strip()
                 parts = flag_content.split(maxsplit=1)
                 runtime_args.extend(parts)
+            elif line.startswith("FROM "):
+                from_count += 1
 
         if not model_filename:
             raise ValueError("Modelfile must contain a 'MODEL' directive.")
+
+        if from_count > 1:
+            raise ValueError("Modelfile may contain only one 'FROM' directive.")
 
         container_model_path = f"{LLAMA_CPP_MODEL_DIR}/{model_filename}"
 

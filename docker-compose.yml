@@ -1,0 +1,44 @@
+# jamma: Ollama-compatible API over llama.cpp.
+#
+# jamma is an orchestrator: it drives the HOST Docker daemon (via the
+# mounted socket) to spawn and manage the llama.cpp server container.
+#
+#   jamma (this container) --docker API--> host daemon --spawns--> jamma-llama-cpp
+#
+# State (registry.json + models/) lives on the host at $JAMMA_HOME and is
+# mounted at /root/.jamma, the default JAMMA_HOME in the code.
+
+name: jamma
+
+services:
+  jamma:
+    build: .
+    image: jamma
+    container_name: jamma
+    ports:
+      - "${JAMMA_API_PORT:-11434}:${JAMMA_API_PORT:-11434}"
+    environment:
+      JAMMA_API_HOST: 0.0.0.0
+      JAMMA_API_PORT: "${JAMMA_API_PORT:-11434}"
+      # Reach the model container by its DNS name on the shared network
+      # (localhost from inside this container would be jamma itself)
+      LLAMA_CPP_REACHABLE_HOST: jamma-llama-cpp
+    volumes:
+      # Docker-outside-of-Docker: the host daemon, not a nested one.
+      # NOTE: socket access = full control of the host's Docker daemon
+      # (effectively root on the host). Fine for a local MVP, think twice
+      # in shared environments.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # State: registry.json + models/ (gguf files)
+      - ${JAMMA_HOME:-$HOME/.jamma}:/root/.jamma
+    networks:
+      - jamma-net
+    restart: unless-stopped
+
+networks:
+  # Forced name: the orchestrator looks up (or creates) exactly "jamma-net",
+  # and pre-creating it here puts both jamma and the model containers it
+  # spawns on the same L3 network so DNS works.
+  jamma-net:
+    name: jamma-net
+    driver: bridge

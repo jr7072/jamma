@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 registry.json
 .env
+.DS_Store

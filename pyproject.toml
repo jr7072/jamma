@@ -41,6 +41,14 @@ indent-style = "space"
 
 [tool.ty]
 
+[tool.pytest.ini_options]
+# Integration tests spin up a real llama.cpp container; keep them out of the
+# default suite. Run explicitly with: uv run pytest -m integration
+addopts = "-m 'not integration'"
+markers = [
+    "integration: live llama.cpp GBNF parser tests (require Docker; run: uv run pytest -m integration)",
+]
+
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",

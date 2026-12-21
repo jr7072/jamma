@@ -1,9 +1,11 @@
 import argparse
-import requests
+import os
 import sys
 from typing import Optional
 
-API_URL = "http://localhost:9001"
+from jamma.config import JAMMA_REGISTRY_PATH
+from jamma.models.registration import register_model
+from jamma.models.registry import ModelRegistry
 
 
 def create_model(modelfile_path: str, name: Optional[str]):
@@ -16,28 +18,21 @@ def create_model(modelfile_path: str, name: Optional[str]):
 
     if not name:
         # Default name from filename
-        import os
-
         name = (
             os.path.basename(modelfile_path)
             .replace(".modelfile", "")
             .replace("Modelfile", "default")
         )
 
-    payload = {"name": name, "content": content}
-
+    # Register straight into the registry file: no server required
+    registry = ModelRegistry(JAMMA_REGISTRY_PATH)
     try:
-        response = requests.post(f"{API_URL}/api/create", json=payload)
-        if response.status_code == 200:
-            print(f"Successfully created model: {name}")
-        else:
-            print(
-                f"Error creating model: {response.json().get('detail', 'Unknown error')}"
-            )
-            sys.exit(1)
-    except requests.exceptions.ConnectionError:
-        print("Error: Could not connect to Jamma API. Is the server running?")
+        register_model(registry, name, content)
+    except ValueError as e:
+        print(f"Error creating model: {e}")
         sys.exit(1)
+
+    print(f"Successfully created model: {name}")
 
 
 def main():

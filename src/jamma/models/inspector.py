@@ -1,62 +1,73 @@
-from email.policy import default
 import os
+from collections import Counter
+from typing import Any, Dict, Optional
+
 import numpy as np
 from gguf import GGUFReader
-from typing import Dict, Any, Optional
-from collections import Counter
 
 
 class ModelInspector:
+    @staticmethod
+    def memmap_to_int(value):
+        """decode a singular memmap value to int"""
+        if isinstance(value, np.ndarray) and len(value) == 1:
+            return value.item()
+        return value
+
+    @staticmethod
+    def memmap_to_str(value):
+        """Decode a reader value that may be a raw byte ndarray into a Python str."""
+        if isinstance(value, np.ndarray):
+            return value.astype(np.uint8).tobytes().decode("utf-8")
+        return value
+
+    @staticmethod
+    def get_gguf_field(reader, key, default=None, decode_fn=None):
+        """Scalar or array value from reader.fields (index-based access)."""
+        f = reader.fields.get(key)
+        if f is None:
+            return default
+        if len(f.data) == 1:
+            value = f.parts[f.data[0]]
+        else:
+            value = [f.parts[i] for i in f.data]
+
+        if decode_fn:
+            return decode_fn(value)
+
+        return value
+
+    @staticmethod
+    def format_param_size(total_params: int) -> str:
+        """Format a parameter count the way Ollama does: "%.2fB" / "%.2fM"."""
+        if total_params >= 1_000_000_000:
+            return f"{total_params / 1e9:.2f}B"
+        if total_params >= 1_000_000:
+            return f"{total_params / 1e6:.2f}M"
+        return str(total_params)
+
     @staticmethod
     def extract_ollama_fields(gguf_file_path):
         """Extract the GGUF-derived fields that Ollama exposes via /api/tags."""
         reader = GGUFReader(gguf_file_path)
 
-        def memmap_to_int(value):
-            """decode a singular memmap value to int"""
-            if isinstance(value, np.ndarray) and len(value) == 1:
-                return value.item()
-            return value
-
-        def memmap_to_str(value):
-            """Decode a reader value that may be a raw byte ndarray into a Python str."""
-            if isinstance(value, np.ndarray):
-                return value.astype(np.uint8).tobytes().decode("utf-8")
-            return value
-
-        def get(key, default=None, decode_fn=None):
-            """Scalar or array value from reader.fields (index-based access)."""
-            f = reader.fields.get(key)
-            if f is None:
-                return default
-            if len(f.data) == 1:
-                value = f.parts[f.data[0]]
-            else:
-                value = [f.parts[i] for i in f.data]
-
-            if decode_fn:
-                return decode_fn(value)
-
-            return value
-
         # --- identity -----------------------------------------------------------
-        parent_model = get(
-            "general.basename", default="Unknown", decode_fn=memmap_to_str
+        parent_model = ModelInspector.get_gguf_field(
+            reader,
+            "general.basename",
+            default="Unknown",
+            decode_fn=ModelInspector.memmap_to_str,
         )
-        family = get("general.architecture", "Uknown", decode_fn=memmap_to_str)
-        display_name = get(
-            "general.name", "Unknown", decode_fn=memmap_to_str
-        )  # e.g. "Llama 3.1 8B Instruct"
+        family = ModelInspector.get_gguf_field(
+            reader,
+            "general.architecture",
+            "Uknown",
+            decode_fn=ModelInspector.memmap_to_str,
+        )
 
         # --- parameter size (Ollama: sum of tensor elements, "%.2fB"/"%.2fM") ---
         total_params = sum(t.n_elements for t in reader.tensors)
-
-        if total_params >= 1_000_000_000:
-            param_size = f"{total_params / 1e9:.2f}B"
-        elif total_params >= 1_000_000:
-            param_size = f"{total_params / 1e6:.2f}M"
-        else:
-            param_size = str(total_params)
+        param_size = ModelInspector.format_param_size(total_params)
 
         # --- quantization level (Ollama: dominant tensor type) ------------------
         type_counts = Counter(t.tensor_type.name for t in reader.tensors)
@@ -72,9 +83,15 @@ class ModelInspector:
             "parameter_size": param_size,
             "quantization_level": quant_level,
             # model-specific (prefix varies with architecture):
-            "context_length": get(f"{arch}.context_length", decode_fn=memmap_to_int),
-            "embedding_length": get(
-                f"{arch}.embedding_length", decode_fn=memmap_to_int
+            "context_length": ModelInspector.get_gguf_field(
+                reader,
+                f"{arch}.context_length",
+                decode_fn=ModelInspector.memmap_to_int,
+            ),
+            "embedding_length": ModelInspector.get_gguf_field(
+                reader,
+                f"{arch}.embedding_length",
+                decode_fn=ModelInspector.memmap_to_int,
             ),
             "runner": "ggml",
         }

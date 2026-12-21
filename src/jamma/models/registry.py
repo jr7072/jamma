@@ -1,7 +1,7 @@
 import json
 import os
-from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -17,6 +17,10 @@ class ModelConfig:
     metadata: Dict[str, Any]
 
 
+class RegistryCorruptionError(Exception):
+    """Raised when the model registry storage file cannot be parsed."""
+
+
 class ModelRegistry:
     def __init__(self, storage_path: str = "registry.json"):
         self.storage_path = storage_path
@@ -25,18 +29,34 @@ class ModelRegistry:
     def _load(self) -> Dict[str, ModelConfig]:
         if not os.path.exists(self.storage_path):
             return {}
-        try:
-            with open(self.storage_path, "r") as f:
+        with open(self.storage_path, "r") as f:
+            try:
                 data = json.load(f)
-                return {k: ModelConfig(**v) for k, v in data.get("models", {}).items()}
-        except (json.JSONDecodeError, TypeError):
+            except json.JSONDecodeError as e:
+                raise RegistryCorruptionError("Model Registry Corrupted") from e
+        try:
+            return {k: ModelConfig(**v) for k, v in data.get("models", {}).items()}
+        except TypeError:
             return {}
 
     def save(self):
+        # the state dir (JAMMA_HOME) may not exist yet on a fresh machine
+        parent = os.path.dirname(self.storage_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         with open(self.storage_path, "w") as f:
             json.dump(
                 {"models": {k: asdict(v) for k, v in self.models.items()}}, f, indent=2
             )
+
+    def reload(self) -> None:
+        """Re-read the storage file.
+
+        The file is the source of truth: entries may be added out-of-band
+        (e.g. ``jamma create`` from another process), so a long-lived
+        server refreshes before reading or writing.
+        """
+        self.models = self._load()
 
     def add_model(self, model_id: str, config: ModelConfig):
         self.models[model_id] = config
