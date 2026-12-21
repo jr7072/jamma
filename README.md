@@ -50,6 +50,8 @@ inside the model container; the registry is read from and written to
 - `GET /api/version` — server version (from `pyproject.toml`); the
   endpoint Ollama clients probe to verify the connection
 - `GET /api/tags` — list registered models
+- `GET /api/ps` — list loaded models (Ollama's in-memory probe; Open
+  WebUI polls it for its "loaded" indicator)
 - `POST /api/generate` — Ollama's generate contract (`prompt`/`system`);
   reasoning arrives in the top-level `thinking` field
 - `POST /api/chat` — Ollama's chat contract (multi-turn `messages`);
@@ -64,6 +66,8 @@ llama.cpp chat endpoint so thinking tokens are split from the answer.
 
 ## Ollama compatibility
 
-See [COMPATIBILITY.md](./COMPATIBILITY.md) for the known gaps and tracked
-follow-ups (ignored request fields, response differences, the error
-envelope, and `/api/chat` features rejected with a 400 in v1).
+Error responses use Ollama's `{"error": "..."}` envelope (validation
+failures included, with a 400 like real Ollama). See
+[COMPATIBILITY.md](./COMPATIBILITY.md) for the known gaps and tracked
+follow-ups (ignored request fields, response differences, and
+`/api/chat` features rejected with a 400 in v1).

@@ -3,7 +3,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from jamma.config import LLAMA_CPP_REACHABLE_HOST
 from jamma.models.registry import ModelConfig, ModelRegistry
@@ -380,6 +380,23 @@ class Orchestrator:
         """Refresh the idle window (call after a successful completion)."""
         with self._lock:
             self.last_used = self._clock()
+
+    def active_info(self) -> Optional[Tuple[str, float]]:
+        """(name, remaining idle seconds) of the loaded model, or None.
+
+        The remaining window is ``math.inf`` when the container is set to
+        never expire; otherwise it is the seconds left until the idle
+        reaper may stop it (already past due if the reaper has not run
+        yet). The wall-clock expiry itself is computed by the caller, who
+        owns the real clock — this state is anchored to the monotonic one.
+        """
+        with self._lock:
+            if self.active is None:
+                return None
+            name = self.active.name
+            if math.isinf(self.active.keep_alive):
+                return name, math.inf
+            return name, self.active.keep_alive - (self._clock() - self.last_used)
 
     def _is_idle_expired(self, active: ActiveContainer) -> bool:
         if math.isinf(active.keep_alive):
