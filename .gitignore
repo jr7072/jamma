@@ -2,6 +2,9 @@ implementation_plan.md
 COMPATIBILITY.md
 __pycache__/
 *.pyc
+.venv/
+.ruff_cache/
+.pytest_cache/
 registry.json
 .env
 .DS_Store
