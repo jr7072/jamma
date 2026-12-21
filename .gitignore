@@ -1,4 +1,5 @@
 implementation_plan.md
+COMPATIBILITY.md
 __pycache__/
 *.pyc
 registry.json
