@@ -47,6 +47,9 @@ inside the model container; the registry is read from and written to
 
 ## API
 
+- `GET /api/version` — server version (from `pyproject.toml`); the
+  endpoint Ollama clients probe to verify the connection
+- `GET /api/tags` — list registered models
 - `POST /api/generate` — Ollama's generate contract (`prompt`/`system`);
   reasoning arrives in the top-level `thinking` field
 - `POST /api/chat` — Ollama's chat contract (multi-turn `messages`);

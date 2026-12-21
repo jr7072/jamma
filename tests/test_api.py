@@ -44,6 +44,19 @@ def registered(isolate_registry):
     return "test-model"
 
 
+def test_version_route_returns_pyproject_version():
+    # contract: the version served is the one in pyproject.toml
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    expected = tomllib.loads(pyproject.read_text())["project"]["version"]
+
+    response = client.get("/api/version")
+    assert response.status_code == 200
+    assert response.json() == {"version": expected}
+
+
 # Shape of a real llama.cpp /v1/chat/completions response (verified live)
 LLAMA_COMPLETION = {
     "choices": [

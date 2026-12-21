@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from jamma import __version__
 from jamma.config import (
     GENERATE_RETRIES,
     GENERATE_RETRY_BASE_DELAY,
@@ -46,6 +47,11 @@ orchestrator.start_idle_reaper()
 class CreateModelRequest(BaseModel):
     name: str
     content: str
+
+
+@app.get("/api/version")
+async def get_version():
+    return {"version": __version__}
 
 
 @app.get("/api/tags")
