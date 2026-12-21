@@ -5,10 +5,17 @@ description = "Ollama style wrapper with more granular control"
 authors = [{name = "Juan Rosales"}]
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "docker>=7.0.0",
+    "requests>=2.32.0",
+    "gguf>=0.19.0",
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
-jamma = "jamma:main"
+jamma = "jamma.entrypoint.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
@@ -34,10 +41,21 @@ indent-style = "space"
 
 [tool.ty]
 
+[tool.pytest.ini_options]
+# Integration tests spin up a real llama.cpp container; keep them out of the
+# default suite. Run explicitly with: uv run pytest -m integration
+addopts = "-m 'not integration'"
+markers = [
+    "integration: live llama.cpp GBNF parser tests (require Docker; run: uv run pytest -m integration)",
+]
+
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-mock>=3.17.0",
+    "requests-mock>=1.12.1",
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]

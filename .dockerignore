@@ -1,0 +1,18 @@
+# VCS + local state
+.git
+.env
+registry.json
+implementation_plan.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Tests are not part of the image
+tests/
+
+# OS
+.DS_Store
