@@ -1,10 +1,13 @@
 import json
+import math
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, Optional
 
 import requests
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from jamma import __version__
@@ -44,6 +47,31 @@ orchestrator = Orchestrator(registry)
 orchestrator.start_idle_reaper()
 
 
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    # Ollama parity: every error body is {"error": "..."} on every failure.
+    # Ollama clients (Open WebUI, the Python SDK, ...) read ["error"] and
+    # would otherwise see FastAPI's {"detail": ...} as an empty failure
+    detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": detail},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    # Ollama answers 400 (not FastAPI's 422) for client input errors and
+    # carries the reason in the same single "error" string
+    parts = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err.get("loc", ()) if part != "body")
+        msg = str(err.get("msg", "invalid value"))
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return JSONResponse(status_code=400, content={"error": "; ".join(parts)})
+
+
 class CreateModelRequest(BaseModel):
     name: str
     content: str
@@ -72,6 +100,43 @@ async def list_tags():
             }
         )
     return {"models": models_list}
+
+
+@app.get("/api/ps")
+async def list_loaded():
+    # Ollama's "which models are loaded" probe; Open WebUI polls it for the
+    # in-memory indicator. The registry file stays the source of truth, so
+    # refresh before reading (a model can be deleted out-of-band).
+    registry.reload()
+    info = orchestrator.active_info()
+    if info is None:
+        return {"models": []}
+    name, remaining = info
+    config = registry.get_model(name)
+    if config is None:
+        # deleted from the registry after its container started: nothing
+        # honest to report
+        return {"models": []}
+    entry = {
+        "name": name,
+        "model": name,
+        "size": config.size,
+        "digest": config.digest,
+        "details": config.details,
+    }
+    if not math.isinf(remaining):
+        # Ollama omits expires_at for models set to never expire
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=remaining)
+        entry["expires_at"] = expires_at.isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+    # CPU serving: the whole model sits in RAM, which Ollama reports as vram
+    entry["size_vram"] = config.size
+    context_length = (config.details or {}).get("context_length")
+    if context_length is not None:
+        entry["context_length"] = context_length
+    entry["runner"] = "llamacpp"
+    return {"models": [entry]}
 
 
 @app.post("/api/create")

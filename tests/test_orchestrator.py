@@ -275,6 +275,50 @@ def test_note_activity_refreshes_keep_alive_window(registry):
     assert len(fake_docker.started) == 1
 
 
+def test_active_info_none_when_nothing_loaded(registry):
+    orch, _, _, _ = make_orchestrator(registry)
+    assert orch.active_info() is None
+
+
+def test_active_info_reports_name_and_full_window(registry):
+    orch, _, _, _ = make_orchestrator(registry)
+
+    orch.serve("test-model")
+
+    assert orch.active_info() == ("test-model", DEFAULT_KEEP_ALIVE)
+
+
+def test_active_info_counts_down_with_the_clock(registry):
+    orch, _, _, clock = make_orchestrator(registry)
+
+    orch.serve("test-model")
+    clock.advance(120)
+
+    name, remaining = orch.active_info()
+    assert name == "test-model"
+    assert remaining == DEFAULT_KEEP_ALIVE - 120
+
+
+def test_active_info_can_run_past_due(registry):
+    # the reaper has not run yet: report the (negative) truth, don't clamp
+    orch, _, _, clock = make_orchestrator(registry)
+
+    orch.serve("test-model")
+    clock.advance(DEFAULT_KEEP_ALIVE + 1)
+
+    assert orch.active_info() == ("test-model", -1)
+
+
+def test_active_info_infinite_keep_alive(registry):
+    orch, _, _, _ = make_orchestrator(registry)
+
+    orch.serve("test-model", keep_alive=math.inf)
+
+    name, remaining = orch.active_info()
+    assert name == "test-model"
+    assert math.isinf(remaining)
+
+
 def test_reap_idle_stops_expired_container(registry):
     orch, fake_docker, _, clock = make_orchestrator(registry)
 

@@ -1,5 +1,6 @@
 import json
 import math
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,7 @@ from test_orchestrator import FakeClock, FakeDockerClient, FakeHttp, make_config
 
 from jamma.api.main import app
 from jamma.models.registry import ModelRegistry
+from jamma.orchestrator import ActiveContainer
 
 client = TestClient(app)
 
@@ -96,6 +98,90 @@ def test_api_tags_empty():
     assert response.json() == {"models": []}
 
 
+# --- /api/ps -----------------------------------------------------------------
+
+
+def test_api_ps_empty():
+    response = client.get("/api/ps")
+    assert response.status_code == 200
+    assert response.json() == {"models": []}
+
+
+def test_api_ps_reports_loaded_model(
+    isolate_registry, fake_orchestrator, requests_mock
+):
+    # shape follows Ollama's /api/ps (verified against a real Ollama server)
+    config = make_config()
+    config.details = {"format": "gguf", "context_length": 4096}
+    isolate_registry.add_model("test-model", config)
+    requests_mock.post(LLAMA_CHAT_URL, json=LLAMA_COMPLETION)
+    assert client.post("/api/generate", json=generate_payload()).status_code == 200
+
+    response = client.get("/api/ps")
+    assert response.status_code == 200
+    assert len(response.json()["models"]) == 1
+    entry = response.json()["models"][0]
+    assert entry["name"] == "test-model"
+    assert entry["model"] == "test-model"
+    assert entry["size"] == 1
+    assert entry["size_vram"] == 1  # CPU serving: the whole model counts
+    assert entry["digest"] == "d"
+    assert entry["details"] == {"format": "gguf", "context_length": 4096}
+    assert entry["context_length"] == 4096
+    assert entry["runner"] == "llamacpp"
+    # default keep_alive: the expiry sits ~5 minutes ahead
+    expires_at = datetime.fromisoformat(entry["expires_at"])
+    now = datetime.now(timezone.utc)
+    assert 0 < (expires_at - now).total_seconds() <= 300
+
+
+def test_api_ps_keep_alive_inf_omits_expires_at(
+    registered, fake_orchestrator, requests_mock
+):
+    requests_mock.post(LLAMA_CHAT_URL, json=LLAMA_COMPLETION)
+    client.post("/api/generate", json=generate_payload(keep_alive="inf"))
+
+    entry = client.get("/api/ps").json()["models"][0]
+
+    assert "expires_at" not in entry
+
+
+def test_api_ps_active_model_deleted_from_registry(fake_orchestrator):
+    # container still running but the model was deleted out-of-band: report
+    # empty rather than a ghost entry
+    fake_orchestrator.active = ActiveContainer(
+        name="ghost", fingerprint="x", url="http://localhost:8080", keep_alive=300.0
+    )
+
+    response = client.get("/api/ps")
+    assert response.status_code == 200
+    assert response.json() == {"models": []}
+
+
+# --- error envelope (Ollama parity) -------------------------------------------
+
+
+def test_error_body_uses_ollama_error_envelope(registered):
+    # Ollama clients read ["error"], not FastAPI's ["detail"]
+    response = client.post("/api/chat", json=chat_payload(tools=[{"type": "function"}]))
+
+    assert response.status_code == 400
+    body = response.json()
+    assert "detail" not in body
+    assert body == {"error": "tools (function calling) are not implemented in jamma v1"}
+
+
+def test_validation_error_body_uses_ollama_error_envelope(registered):
+    # Ollama answers 400 (not 422) for client input errors, with the reason
+    # in the same single "error" string
+    response = client.post("/api/chat", json=chat_payload(messages=[]))
+
+    assert response.status_code == 400
+    body = response.json()
+    assert "detail" not in body
+    assert isinstance(body["error"], str) and body["error"]
+
+
 def test_api_create_success(model_dir):
     # 'model_dir' contains 'test.gguf'
     payload = {
@@ -123,7 +209,7 @@ def test_api_create_missing_model(model_dir):
     }
     response = client.post("/api/create", json=payload)
     assert response.status_code == 400
-    assert "is not a valid GGUF model" in response.json()["detail"]
+    assert "is not a valid GGUF model" in response.json()["error"]
 
 
 def test_api_create_unexpected_error_returns_500(monkeypatch, model_dir):
@@ -139,7 +225,7 @@ def test_api_create_unexpected_error_returns_500(monkeypatch, model_dir):
     }
     response = client.post("/api/create", json=payload)
     assert response.status_code == 500
-    assert "model file vanished" in response.json()["detail"]
+    assert "model file vanished" in response.json()["error"]
 
 
 # --- /api/generate ------------------------------------------------------------
@@ -148,13 +234,13 @@ def test_api_create_unexpected_error_returns_500(monkeypatch, model_dir):
 def test_generate_unknown_model_returns_404():
     response = client.post("/api/generate", json={"model": "ghost", "prompt": "hi"})
     assert response.status_code == 404
-    assert "not registered" in response.json()["detail"]
+    assert "not registered" in response.json()["error"]
 
 
 def test_generate_missing_prompt_returns_400(registered):
     response = client.post("/api/generate", json={"model": "test-model"})
     assert response.status_code == 400
-    assert "prompt" in response.json()["detail"]
+    assert "prompt" in response.json()["error"]
 
 
 def test_generate_happy_path(registered, requests_mock):
@@ -333,7 +419,7 @@ def test_generate_upstream_error_returns_502(registered, requests_mock):
     response = client.post("/api/generate", json=generate_payload())
 
     assert response.status_code == 502
-    assert "500" in response.json()["detail"]
+    assert "500" in response.json()["error"]
     assert len(requests_mock.request_history) == 1  # 500 is not retried
 
 
@@ -397,7 +483,7 @@ def test_generate_unsupported_schema_returns_400(registered):
         json=generate_payload(format={"type": "array"}),
     )
     assert response.status_code == 400
-    assert "object" in response.json()["detail"]
+    assert "object" in response.json()["error"]
 
 
 def test_generate_think_forwarded_to_completion_body(registered, requests_mock):
@@ -432,12 +518,12 @@ def test_generate_keep_alive_inf(registered, fake_orchestrator, requests_mock):
 def test_generate_invalid_keep_alive_returns_400(registered):
     response = client.post("/api/generate", json=generate_payload(keep_alive="soon"))
     assert response.status_code == 400
-    assert "keep_alive" in response.json()["detail"]
+    assert "keep_alive" in response.json()["error"]
 
 
 def test_generate_invalid_think_rejected(registered):
     response = client.post("/api/generate", json=generate_payload(think="ultra"))
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 def test_generate_releases_reaper_hold_after_success(
@@ -668,7 +754,7 @@ def test_generate_unhealthy_server_returns_503(isolate_registry, monkeypatch):
     response = client.post("/api/generate", json=generate_payload())
 
     assert response.status_code == 503
-    assert "did not become healthy" in response.json()["detail"]
+    assert "did not become healthy" in response.json()["error"]
 
 
 # --- /api/generate retry -------------------------------------------------------
@@ -762,7 +848,7 @@ def test_generate_upstream_503_exhausts_retries_with_exponential_backoff(
     response = client.post("/api/generate", json=generate_payload())
 
     assert response.status_code == 502
-    assert "503" in response.json()["detail"]
+    assert "503" in response.json()["error"]
     assert len(calls) == 5  # exactly the retry budget, no more
     assert sleeps == [0.5, 1.0, 2.0, 4.0]  # exponential backoff between attempts
     # one hold for the whole request, released once; windows balanced
@@ -802,7 +888,7 @@ def test_generate_connection_error_exhausts_retries(
     response = client.post("/api/generate", json=generate_payload())
 
     assert response.status_code == 502
-    assert "connection refused" in response.json()["detail"]
+    assert "connection refused" in response.json()["error"]
     assert len(calls) == 3
     assert sleeps == [0.5, 1.0]
 
@@ -877,12 +963,12 @@ def test_chat_unknown_model_returns_404():
         json={"model": "ghost", "messages": [{"role": "user", "content": "hi"}]},
     )
     assert response.status_code == 404
-    assert "not registered" in response.json()["detail"]
+    assert "not registered" in response.json()["error"]
 
 
 def test_chat_empty_messages_rejected(registered):
     response = client.post("/api/chat", json=chat_payload(messages=[]))
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 def test_chat_invalid_role_rejected(registered):
@@ -890,7 +976,7 @@ def test_chat_invalid_role_rejected(registered):
         "/api/chat",
         json=chat_payload(messages=[{"role": "bogus", "content": "hi"}]),
     )
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 def test_chat_happy_path(registered, requests_mock):
@@ -1053,12 +1139,12 @@ def test_chat_keep_alive_forwarded_to_orchestrator(
 def test_chat_invalid_keep_alive_returns_400(registered):
     response = client.post("/api/chat", json=chat_payload(keep_alive="soon"))
     assert response.status_code == 400
-    assert "keep_alive" in response.json()["detail"]
+    assert "keep_alive" in response.json()["error"]
 
 
 def test_chat_invalid_think_rejected(registered):
     response = client.post("/api/chat", json=chat_payload(think="ultra"))
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 def test_chat_upstream_error_returns_502(registered, requests_mock):
@@ -1067,7 +1153,7 @@ def test_chat_upstream_error_returns_502(registered, requests_mock):
     response = client.post("/api/chat", json=chat_payload())
 
     assert response.status_code == 502
-    assert "500" in response.json()["detail"]
+    assert "500" in response.json()["error"]
 
 
 def test_chat_releases_reaper_hold_after_success(
@@ -1121,7 +1207,7 @@ def test_chat_releases_reaper_hold_on_unknown_model(fake_orchestrator):
 def test_chat_unsupported_features_rejected_with_400(registered, extra):
     response = client.post("/api/chat", json=chat_payload(**extra))
     assert response.status_code == 400
-    assert "not implemented in jamma v1" in response.json()["detail"]
+    assert "not implemented in jamma v1" in response.json()["error"]
 
 
 # --- /api/chat streaming ---------------------------------------------------------
